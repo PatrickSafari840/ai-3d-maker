@@ -33,13 +33,17 @@ step "CUDA 12 compiler"
 CUDA12=""
 for d in /usr/local/cuda-12.4 /usr/local/cuda-12.*; do [ -x "$d/bin/nvcc" ] && CUDA12="$d" && break; done
 if [ -z "$CUDA12" ]; then
-  if ! apt-cache show cuda-nvcc-12-4 > /dev/null 2>&1; then
+  pick() { apt-cache search --names-only '^cuda-nvcc-12-[0-9]+$' | awk '{print $1}' | sort -V | tail -1; }
+  PKG=$(pick)
+  if [ -z "$PKG" ]; then
     . /etc/os-release; REPO="ubuntu${VERSION_ID//./}"
     wget -q "https://developer.download.nvidia.com/compute/cuda/repos/$REPO/x86_64/cuda-keyring_1.1-1_all.deb" -O /tmp/cuda-keyring.deb
     dpkg -i /tmp/cuda-keyring.deb > /dev/null && apt-get -qq update > /dev/null
+    PKG=$(pick)
   fi
-  apt-get -qq -y install cuda-nvcc-12-4 cuda-cudart-dev-12-4 > /dev/null
-  CUDA12=/usr/local/cuda-12.4
+  V=${PKG#cuda-nvcc-}                     # e.g. 12-6
+  apt-get -qq -y install "$PKG" "cuda-cudart-dev-$V" > /dev/null
+  CUDA12=/usr/local/cuda-${V/-/.}
 fi
 echo "using $CUDA12"
 export CUDA_HOME=$CUDA12 PATH=$CUDA12/bin:$PATH TORCH_CUDA_ARCH_LIST="7.5;8.0;8.6;8.9+PTX"
