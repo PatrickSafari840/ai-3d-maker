@@ -29,6 +29,13 @@ from PIL import Image
 from flask import Flask, request, jsonify, send_from_directory, Response
 
 HAS_RIG = os.path.exists(os.path.join(UNIRIG_VENV, 'bin', 'python')) and os.path.isdir(UNIRIG)
+if HAS_RIG:
+    # UniRig writes its temporary files into tmp/ inside the folder it runs from. With several servers on one machine
+    # (Kaggle: one per GPU) they would overwrite each other, so each server runs UniRig from its own folder:
+    # a tree of links to the same files (nothing is copied).
+    own = os.path.join(WORK, '_unirig')
+    subprocess.run(['rm', '-rf', own]); subprocess.run(['cp', '-rs', os.path.abspath(UNIRIG), own], check=True)
+    UNIRIG = own
 QUALITY = {  # steps, octree resolution
     'draft': (20, 256),
     'normal': (30, 320),
