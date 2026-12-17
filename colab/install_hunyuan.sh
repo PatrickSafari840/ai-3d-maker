@@ -23,13 +23,13 @@ cd /content/Hunyuan3D-2.1
 
 step "PyTorch 2.5.1"
 $PIP torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu124
-$PIP setuptools wheel ninja pybind11
+$PIP "setuptools<81" wheel ninja pybind11   # setuptools 81+ has no pkg_resources (needed by the texture code)
 
 step "Python packages"
 # the full list minus what this server does not use (gradio demo, deepspeed, cupy, open3d, pythreejs, slow mirrors)
 # bpy 4.0 for Python 3.10 is only on Blender's own index
 grep -v -E "extra-index-url|deepspeed|gradio|fastapi|uvicorn|pythreejs|cupy|open3d|^bpy" requirements.txt > /tmp/req_hy.txt
-$PIP --no-build-isolation-package basicsr -r /tmp/req_hy.txt flask https://download.blender.org/pypi/bpy/bpy-4.0.0-cp310-cp310-manylinux_2_28_x86_64.whl
+$PIP --no-build-isolation-package basicsr -r /tmp/req_hy.txt flask "setuptools<81" https://download.blender.org/pypi/bpy/bpy-4.0.0-cp310-cp310-manylinux_2_28_x86_64.whl
 
 if ! $PY -c "import torch, custom_rasterizer" 2> /dev/null; then
 step "CUDA 12 compiler"
@@ -78,5 +78,5 @@ snapshot_download('facebook/dinov2-giant', allow_patterns=['*.json', '*.safetens
 EOF
 
 step "check"
-$PY -c "import torch, custom_rasterizer, bpy, flask; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())"
+$PY -c "import torch, custom_rasterizer, bpy, flask, pkg_resources; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())"
 echo "DONE"
