@@ -28,6 +28,22 @@ step "Python packages"
 grep -v -E "extra-index-url|deepspeed|gradio|fastapi|uvicorn|pythreejs|cupy|open3d|^bpy" requirements.txt > /tmp/req_hy.txt
 $PIP --no-build-isolation-package basicsr -r /tmp/req_hy.txt flask https://download.blender.org/pypi/bpy/bpy-4.0.0-cp310-cp310-manylinux_2_28_x86_64.whl
 
+step "CUDA 12 compiler"
+# PyTorch 2.5.1 is built with CUDA 12.4; its extensions must be compiled with a CUDA 12 nvcc (Colab's may be newer)
+CUDA12=""
+for d in /usr/local/cuda-12.4 /usr/local/cuda-12.*; do [ -x "$d/bin/nvcc" ] && CUDA12="$d" && break; done
+if [ -z "$CUDA12" ]; then
+  if ! apt-cache show cuda-nvcc-12-4 > /dev/null 2>&1; then
+    . /etc/os-release; REPO="ubuntu${VERSION_ID//./}"
+    wget -q "https://developer.download.nvidia.com/compute/cuda/repos/$REPO/x86_64/cuda-keyring_1.1-1_all.deb" -O /tmp/cuda-keyring.deb
+    dpkg -i /tmp/cuda-keyring.deb > /dev/null && apt-get -qq update > /dev/null
+  fi
+  apt-get -qq -y install cuda-nvcc-12-4 cuda-cudart-dev-12-4 > /dev/null
+  CUDA12=/usr/local/cuda-12.4
+fi
+echo "using $CUDA12"
+export CUDA_HOME=$CUDA12 PATH=$CUDA12/bin:$PATH TORCH_CUDA_ARCH_LIST="7.5;8.0;8.6;8.9+PTX"
+
 step "build the rasterizer (CUDA)"
 (cd hy3dpaint/custom_rasterizer && $PIP --no-build-isolation .)
 
