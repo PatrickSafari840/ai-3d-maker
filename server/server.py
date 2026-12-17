@@ -47,6 +47,25 @@ def unload():
         MODEL['name'] = None
     gc.collect()
     torch.cuda.empty_cache()
+    try:   # give freed RAM back to the system (free Colab has only 12.7 GB)
+        import ctypes
+        ctypes.CDLL('libc.so.6').malloc_trim(0)
+    except Exception:
+        pass
+
+def low_ram_dino():
+    # The texture model's DINOv2-giant helper loads in float32 on the CPU (4.4 GB) and is then copied to float16:
+    # too much RAM for free Colab. Load it in float16 straight away instead.
+    from hunyuanpaintpbr.unet import modules
+    from transformers import AutoImageProcessor, AutoModel
+    def init(self, path):
+        torch.nn.Module.__init__(self)
+        self.dino_processor = AutoImageProcessor.from_pretrained(path)
+        self.dino_v2 = AutoModel.from_pretrained(path, torch_dtype=torch.float16, low_cpu_mem_usage=True)
+        for p in self.parameters():
+            p.requires_grad = False
+        self.dino_v2.eval()
+    modules.Dino_v2.__init__ = init
 
 def get_shape():
     # Low-memory loader: free Colab has 12.7 GB of RAM, and the normal loader builds the 3.3B model in float32 on the
@@ -88,6 +107,7 @@ def get_paint(level):
     name = f'paint-{level}'
     if MODEL['name'] != name:
         unload()
+        low_ram_dino()
         from textureGenPipeline import Hunyuan3DPaintPipeline, Hunyuan3DPaintConfig
         conf = Hunyuan3DPaintConfig(max_num_view=views, resolution=res)
         conf.realesrgan_ckpt_path = os.path.join(HY, 'hy3dpaint/ckpt/RealESRGAN_x4plus.pth')
@@ -178,6 +198,7 @@ def do_job(j):
                    generator=torch.Generator().manual_seed(seed), octree_resolution=octree,
                    num_chunks=8000, output_type='mesh')
         mesh = export_to_trimesh(out)[0]
+        del pipe, out   # so unload() really frees the shape model before the texture model loads
         stage(j, 'Cleaning the shape', 35)
         mesh = FloaterRemover()(mesh)
         mesh = DegenerateFaceRemover()(mesh)
