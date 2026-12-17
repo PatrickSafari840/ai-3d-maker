@@ -48,6 +48,9 @@ if [ -z "$CUDA12" ]; then
   apt-get -qq -y install "$PKG" "cuda-cudart-dev-$V" > /dev/null
   CUDA12=/usr/local/cuda-${V/-/.}
 fi
+V=$(basename $CUDA12); V=${V#cuda-}; V=${V/./-}   # e.g. 12-9
+# PyTorch's headers include cuBLAS / cuSPARSE / cuSOLVER / cuRAND / cuFFT headers
+[ -f $CUDA12/include/cusparse.h ] || apt-get -qq -y install libcublas-dev-$V libcusparse-dev-$V libcusolver-dev-$V libcurand-dev-$V libcufft-dev-$V cuda-nvtx-$V cuda-cudart-dev-$V > /dev/null
 echo "using $CUDA12"
 export CUDA_HOME=$CUDA12 PATH=$CUDA12/bin:$PATH TORCH_CUDA_ARCH_LIST="7.5;8.0;8.6;8.9+PTX"
 
