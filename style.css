@@ -79,3 +79,24 @@ footer { padding: 10px 22px 30px; color: var(--muted); font-size: 12px; text-ali
 #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #24304a; color: var(--text); padding: 10px 18px; border-radius: 10px; opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 20; max-width: 90vw; }
 #toast.show { opacity: 1; }
 @media (max-width: 900px) { main { grid-template-columns: 1fr; padding: 12px; } .right { order: -1; } #viewer { height: 52vh; } header { padding: 10px 12px; } }
+
+/* several servers + batch */
+.gpuCols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.gpuCols .muted { font-size: 12px; }
+.servers { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.srv { display: grid; grid-template-columns: 12px 1fr auto; gap: 8px; align-items: center; padding: 7px 9px; border: 1px solid var(--line); border-radius: 9px; background: #121722; font-size: 13px; }
+.srv .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); }
+.srv.on .dot { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.srv.wait .dot { background: var(--warn); }
+.srv small { color: var(--muted); display: block; }
+.srv button { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 15px; }
+.row.wrap { flex-wrap: wrap; align-items: center; }
+.bstats { margin-top: 10px; font-size: 13px; }
+.bstats .big { font-size: 18px; font-weight: 700; }
+.blist { margin-top: 8px; max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
+.bi { display: grid; grid-template-columns: 18px 1fr auto; gap: 6px; font-size: 12px; padding: 3px 6px; border-radius: 6px; background: #121722; align-items: center; }
+.bi .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bi .s { color: var(--muted); }
+.bi.done { cursor: pointer; } .bi.done:hover { background: #1b2433; }
+.bi.failed .s { color: var(--bad); }
+.tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: #24304a; color: var(--muted); margin-left: 4px; }

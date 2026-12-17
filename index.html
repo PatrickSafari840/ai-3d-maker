@@ -15,7 +15,7 @@
 </head>
 <body>
 <header>
-  <div class="brand"><span class="logo">🧊</span><div><h1>AI 3D Maker</h1><p>Picture ➜ 3D model ➜ bones. Free, on your own Colab GPU.</p></div></div>
+  <div class="brand"><span class="logo">🧊</span><div><h1>AI 3D Maker</h1><p>Picture ➜ 3D model ➜ bones. Free, on your own Colab and Kaggle GPUs.</p></div></div>
   <div id="conn" class="conn off" title="Server status"><span class="dot"></span><span id="connText">Not connected</span></div>
 </header>
 
@@ -23,19 +23,26 @@
   <section class="left">
     <!-- 1. connect -->
     <div class="card" id="connectCard">
-      <h2>1 · Start your free GPU</h2>
-      <ol class="steps">
-        <li><a id="colabLink" class="btn small" target="_blank" rel="noopener">Open the Colab notebook ↗</a></li>
-        <li><b>Runtime ▸ Change runtime type ▸ T4 GPU</b>, then <b>Runtime ▸ Run all</b> (15 to 20 min the first time).</li>
-        <li>Click the <b>Open AI 3D Maker</b> link it shows. This page connects to it.</li>
-      </ol>
+      <h2>1 · Start your free GPUs</h2>
+      <p class="muted" style="margin:0 0 8px">Use one, or both at the same time: the page shares the work between all connected GPUs.</p>
+      <div class="gpuCols">
+        <div>
+          <a id="colabLink" class="btn small" target="_blank" rel="noopener">Colab notebook ↗</a>
+          <p class="muted"><b>Runtime ▸ Change runtime type ▸ T4 GPU</b>, then <b>Runtime ▸ Run all</b>. 1 GPU, about 4 hours a day.</p>
+        </div>
+        <div>
+          <a id="kaggleLink" class="btn small" target="_blank" rel="noopener">Kaggle notebook ↗</a>
+          <p class="muted"><b>Session options ▸ GPU T4 x2</b> and <b>Internet on</b>, then <b>Run All</b>. 2 GPUs, 30 hours a week.</p>
+        </div>
+      </div>
+      <p class="muted">First start: 15 to 20 min. Then click the <b>Open AI 3D Maker</b> link the notebook shows; each one is added here.</p>
+      <div id="servers" class="servers"></div>
       <details id="manual">
-        <summary>Or paste the address by hand</summary>
+        <summary>Or add a server by hand</summary>
         <label>Server address<input id="srvUrl" placeholder="https://something.trycloudflare.com"></label>
-        <label>Key<input id="srvKey" placeholder="key shown in Colab"></label>
-        <button id="btnConnect" class="btn small">Connect</button>
+        <label>Key<input id="srvKey" placeholder="key shown in the notebook"></label>
+        <button id="btnConnect" class="btn small">Add</button>
       </details>
-      <p id="gpuInfo" class="muted"></p>
     </div>
 
     <!-- 2. make -->
@@ -87,6 +94,31 @@
       <p id="makeMsg" class="muted"></p>
     </div>
 
+    <!-- batch -->
+    <div class="card" id="batchCard">
+      <h2>⚡ Many pictures at once (batch)</h2>
+      <p class="muted" style="margin:0 0 8px">Uses the settings of step 2. Every connected GPU takes the next picture as soon as it is free.
+        Finished models are saved straight into a folder on your computer.</p>
+      <div class="row wrap">
+        <button id="bPick" class="btn tiny">🖼️ Add pictures</button>
+        <button id="bPickDir" class="btn tiny">📁 Add a folder of pictures</button>
+        <button id="bClear" class="btn tiny">Clear</button>
+        <input type="file" id="bFiles" accept="image/*" multiple hidden>
+        <input type="file" id="bDir" webkitdirectory hidden>
+      </div>
+      <div class="row wrap" style="margin-top:8px">
+        <button id="bOut" class="btn tiny">💾 Choose the save folder</button>
+        <span id="bOutName" class="muted" style="margin:0">not chosen</span>
+      </div>
+      <label class="check"><input type="checkbox" id="bZip"> Also save all files (.zip: obj, stl, fbx, textures)</label>
+      <div class="row" style="margin-top:10px">
+        <button id="bStart" class="btn small" disabled>▶ Start batch</button>
+        <button id="bPause" class="btn tiny hidden">⏸ Pause</button>
+      </div>
+      <div id="bStats" class="bstats"></div>
+      <div id="bList" class="blist"></div>
+    </div>
+
     <!-- 3. jobs -->
     <div class="card">
       <h2>3 · Your models <button id="btnRefresh" class="btn tiny" title="Refresh">↻</button></h2>
@@ -123,7 +155,8 @@
         <li>On the free T4 (tested): the shape takes about <b>2 min</b> (draft) to <b>3 min</b> (normal), the texture <b>+3 min</b>, bones <b>+3 min</b>. All three: about 8 min.</li>
         <li>For game characters: 20,000 faces + texture + bones, then download the <b>.glb</b> (Godot, Unity, Blender, three.js) or <b>.fbx</b>.</li>
         <li>"Wiggle test" moves every bone a little, so you can see if the skin follows.</li>
-        <li>Files are deleted when Colab stops. Download what you keep.</li>
+        <li>Files are deleted when Colab or Kaggle stops. Download what you keep (the batch saves them for you).</li>
+        <li>Batch: if a GPU stops, its picture goes back in line and another GPU takes it. Start again later with the same pictures and the same save folder: models already saved are skipped.</li>
       </ul>
     </div>
   </section>
@@ -132,7 +165,7 @@
 <footer>
   <p>Made by Patrick Safari. Powered by <b>Tencent Hunyuan</b> (Hunyuan3D 2.1) and <b>UniRig</b> (VAST AI Research). Tencent is not affiliated with, and does not sponsor or endorse, this tool.
   Hunyuan3D 2.1 is licensed under the <a href="LICENSE-Hunyuan3D-2.1.txt" target="_blank">Tencent Hunyuan 3D 2.1 Community License</a> (not available in the EU, UK or South Korea).
-  The models run on your own Google Colab; this page stores nothing. · <a href="https://github.com/PatrickSafari840/ai-3d-maker" target="_blank">Source code</a></p>
+  The models run on your own Google Colab or Kaggle; this page stores nothing. · <a href="https://github.com/PatrickSafari840/ai-3d-maker" target="_blank">Source code</a></p>
 </footer>
 <div id="toast"></div>
 <script type="module" src="app.js"></script>

@@ -1,4 +1,5 @@
-# server.py: the AI 3D Maker job server. Runs on Google Colab (free T4 GPU), started by the notebook.
+# server.py: the AI 3D Maker job server. Runs on Google Colab or Kaggle (free T4 GPUs), started by the notebook.
+# On Kaggle (2 x T4) the notebook starts one server per GPU (CUDA_VISIBLE_DEVICES, own PORT and WORK_DIR).
 # A job: picture -> Hunyuan3D 2.1 shape -> (PBR texture) -> (UniRig bones), or: your own model -> (texture) -> (bones).
 # The web page (GitHub Pages) talks to it through a cloudflared tunnel: POST /jobs, GET /jobs/<id>, GET /files/<id>/<name>.
 # Only one big model is in GPU memory at a time (the T4 has 15 GB: shape needs ~10 GB, texture more), so they are swapped.
@@ -12,6 +13,7 @@ UNIRIG_VENV = os.environ.get('UNIRIG_VENV', '/content/venv_ur')
 WORK = os.environ.get('WORK_DIR', '/content/jobs')
 KEY = os.environ.get('ACCESS_KEY', '')
 PORT = int(os.environ.get('PORT', '8000'))
+LABEL = os.environ.get('SERVER_LABEL', 'Colab')   # shown on the page when several GPUs are connected (Colab, Kaggle GPU 1, ...)
 os.makedirs(WORK, exist_ok=True)
 os.chdir(HY)
 sys.path.insert(0, os.path.join(HY, 'hy3dshape'))
@@ -408,7 +410,7 @@ def health():
                    gpu_free_gb=round(free / 1e9, 1), gpu_total_gb=round(total / 1e9, 1),
                    rig=HAS_RIG, loaded=MODEL['name'], queue=QUEUE.qsize(),
                    running=sum(1 for j in JOBS.values() if j['status'] == 'running'),
-                   needs_key=bool(KEY))
+                   needs_key=bool(KEY), label=LABEL)
 
 @app.route('/jobs', methods=['GET'])
 def list_jobs():
