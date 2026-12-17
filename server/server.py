@@ -190,7 +190,8 @@ QUEUE = queue.Queue()
 LOCK = threading.Lock()
 
 def public(j):
-    return {k: j[k] for k in ('id', 'status', 'stage', 'progress', 'files', 'error', 'created', 'started', 'finished', 'opt', 'name', 'log', 'times')}
+    keys = ('id', 'status', 'stage', 'progress', 'files', 'error', 'warning', 'created', 'started', 'finished', 'opt', 'name', 'log', 'times')
+    return {k: j.get(k) for k in keys}
 
 def save(j):
     with open(os.path.join(WORK, j['id'], 'job.json'), 'w') as f:
@@ -303,17 +304,31 @@ def do_job(j):
         src = os.path.join(d, last)
         rseed = int(o.get('rig_seed') or 12345)
         stage(j, 'Finding the bones', 75)
-        run(f'bash launch/inference/generate_skeleton.sh --input "{src}" --output "{d}/skeleton.fbx" --seed {rseed}', j, UNIRIG, env)
-        stage(j, 'Weighting the skin', 85)
-        run(f'bash launch/inference/generate_skin.sh --input "{d}/skeleton.fbx" --output "{d}/skin.fbx"', j, UNIRIG, env)
-        stage(j, 'Putting the bones in the model', 93)
-        run(f'bash launch/inference/merge.sh --source "{d}/skin.fbx" --target "{src}" --output "{d}/rigged.glb"', j, UNIRIG, env)
-        add_file(j, 'rigged', 'rigged.glb')
         try:
-            run(f'bash launch/inference/merge.sh --source "{d}/skin.fbx" --target "{src}" --output "{d}/rigged.fbx"', j, UNIRIG, env)
-            add_file(j, 'rigged_fbx', 'rigged.fbx')
+            def need(name, what):
+                # UniRig's scripts end with exit code 0 even when Python failed: check the file is really there
+                if not os.path.exists(os.path.join(d, name)):
+                    tail = [l.strip() for l in j['log'][-40:] if 'Error' in l or 'error' in l]
+                    raise RuntimeError(what + ' failed' + (': ' + tail[-1][:300] if tail else ''))
+            run(f'bash launch/inference/generate_skeleton.sh --input "{src}" --output "{d}/skeleton.fbx" --seed {rseed}', j, UNIRIG, env)
+            need('skeleton.fbx', 'Finding the bones')
+            stage(j, 'Weighting the skin', 85)
+            run(f'bash launch/inference/generate_skin.sh --input "{d}/skeleton.fbx" --output "{d}/skin.fbx"', j, UNIRIG, env)
+            need('skin.fbx', 'Weighting the skin')
+            stage(j, 'Putting the bones in the model', 93)
+            run(f'bash launch/inference/merge.sh --source "{d}/skin.fbx" --target "{src}" --output "{d}/rigged.glb"', j, UNIRIG, env)
+            need('rigged.glb', 'Putting the bones in the model')
+            add_file(j, 'rigged', 'rigged.glb')
+            try:
+                run(f'bash launch/inference/merge.sh --source "{d}/skin.fbx" --target "{src}" --output "{d}/rigged.fbx"', j, UNIRIG, env)
+                add_file(j, 'rigged_fbx', 'rigged.fbx')
+            except Exception as e:
+                j['log'].append('FBX copy skipped: ' + str(e)[:200])
         except Exception as e:
-            j['log'].append('FBX copy skipped: ' + str(e)[:200])
+            # keep the shape and texture: the job still finishes, with a warning
+            traceback.print_exc()
+            j['warning'] = 'Bones failed: ' + str(e).splitlines()[0][:300]
+            j['log'].append(j['warning'])
 
     stage(j, 'Zipping the files', 98)
     with zipfile.ZipFile(os.path.join(d, 'all_files.zip'), 'w', zipfile.ZIP_DEFLATED) as z:

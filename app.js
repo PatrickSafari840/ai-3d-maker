@@ -137,7 +137,8 @@ $('btnRefresh').onclick = refreshJobs;
 setInterval(() => { if (S.jobs.some((j) => j.status === 'queued' || j.status === 'running')) refreshJobs(); }, 4000);
 function jobStatus(j) {
   const now = Date.now() / 1000;
-  if (j.status === 'done') return `<div class="st ok">✓ Done in ${fmtTime(j.finished - j.started)}</div>`;
+  if (j.status === 'done') return `<div class="st ok">✓ Done in ${fmtTime(j.finished - j.started)}</div>` +
+    (j.warning ? `<div class="st err">⚠ ${esc(j.warning)}</div>` : '');
   if (j.status === 'error') return `<div class="st err">✗ ${esc(j.error || 'failed')}</div>`;
   if (j.status === 'queued') return `<div class="st">⏳ Waiting in line…</div>`;
   return `<div class="st">${esc(j.stage)} · ${fmtTime(now - j.started)}</div><div class="bar"><i style="width:${j.progress}%"></i></div>`;

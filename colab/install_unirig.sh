@@ -32,6 +32,10 @@ step "T4 settings"
 sed -i 's/flash_attention_2/sdpa/' configs/model/*.yaml
 sed -i 's/precision: bf16-mixed/precision: 32/' configs/task/*.yaml
 
+# flash-attn does not support the T4: put a small stand-in (PyTorch attention) in its place
+SITE=$($PY -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")
+rm -rf "$SITE/flash_attn" && cp -r /content/ai-3d-maker/colab/flash_attn_shim/flash_attn "$SITE/"
+
 step "check"
-$PY -c "import bpy, spconv, torch_scatter, torch_cluster, torch; print('torch', torch.__version__)"
+$PY -c "import bpy, spconv, torch_scatter, torch_cluster, torch, flash_attn; from flash_attn.modules.mha import MHA; print('torch', torch.__version__)"
 echo "DONE"
