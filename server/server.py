@@ -68,6 +68,62 @@ def low_ram_dino():
         self.dino_v2.eval()
     modules.Dino_v2.__init__ = init
 
+def ram_gb():
+    # (free RAM, RAM used by this server) in GB
+    try:
+        info = dict(l.split(':', 1) for l in open('/proc/meminfo'))
+        free = int(info['MemAvailable'].split()[0]) / 1e6
+        rss = int([l for l in open('/proc/self/status') if l.startswith('VmRSS')][0].split()[1]) / 1e6
+        return round(free, 1), round(rss, 1)
+    except Exception:
+        return None, None
+
+def low_ram_unet():
+    # The texture UNet is normally built in float32 on the CPU, copied once more (its 'dual' reference copy) and its
+    # 3.9 GB weight file is read whole into RAM: more than the 12.7 GB of free Colab. Here it is built in float16
+    # straight on the GPU and the weight file is memory-mapped.
+    import diffusers.pipelines.pipeline_loading_utils as plu
+    from diffusers.utils import dynamic_modules_utils as dmu
+    orig = dmu.get_class_from_dynamic_module
+    if getattr(orig, '_low_ram', False):
+        return
+    def wrapped(*a, **k):
+        cls = orig(*a, **k)
+        if getattr(cls, '__name__', '') == 'UNet2p5DConditionModel' and not getattr(cls, '_low_ram', False):
+            def from_pretrained(path, **kwargs):
+                from diffusers.models import UNet2DConditionModel
+                dtype = kwargs.pop('torch_dtype', torch.float32)
+                config = json.load(open(os.path.join(path, 'config.json'), encoding='utf-8'))
+                ckpt_path = os.path.join(path, 'diffusion_pytorch_model.bin')
+                try:
+                    ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=True, mmap=True)
+                except Exception:
+                    ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=True)
+                old = torch.get_default_dtype()
+                torch.set_default_dtype(dtype)
+                try:
+                    with torch.device('cuda'):
+                        unet = UNet2DConditionModel(**config)
+                        model = cls(unet)
+                        c = unet.conv_in
+                        model.unet.conv_in = torch.nn.Conv2d(12, c.out_channels, kernel_size=c.kernel_size, stride=c.stride,
+                                                             padding=c.padding, dilation=c.dilation, groups=c.groups,
+                                                             bias=c.bias is not None)
+                finally:
+                    torch.set_default_dtype(old)
+                model.load_state_dict(ckpt, strict=True)
+                del ckpt
+                gc.collect()
+                return model.to(dtype)
+            cls.from_pretrained = staticmethod(from_pretrained)
+            cls._low_ram = True
+        return cls
+    wrapped._low_ram = True
+    for mod in list(sys.modules.values()):
+        if getattr(mod, 'get_class_from_dynamic_module', None) is orig:
+            mod.get_class_from_dynamic_module = wrapped
+    plu.get_class_from_dynamic_module = wrapped
+
 def get_shape():
     # Low-memory loader: free Colab has 12.7 GB of RAM, and the normal loader builds the 3.3B model in float32 on the
     # CPU (13 GB) before copying the weights. Here the model is built in float16 directly on the GPU, and the
@@ -109,6 +165,7 @@ def get_paint(level):
     if MODEL['name'] != name:
         unload()
         low_ram_dino()
+        low_ram_unet()
         from textureGenPipeline import Hunyuan3DPaintPipeline, Hunyuan3DPaintConfig
         conf = Hunyuan3DPaintConfig(max_num_view=views, resolution=res)
         conf.realesrgan_ckpt_path = os.path.join(HY, 'hy3dpaint/ckpt/RealESRGAN_x4plus.pth')
@@ -144,7 +201,7 @@ def stage(j, text, progress):
     j['progress'] = progress
     j['times'][text] = time.time()
     j['log'].append(time.strftime('%H:%M:%S ') + text)
-    print(f"[{j['id']}] {text}", flush=True)
+    print(f"[{j['id']}] {text}  (RAM free / server: {ram_gb()} GB)", flush=True)
     save(j)
 
 def add_file(j, label, name):
@@ -331,7 +388,8 @@ def home():
 @app.route('/health')
 def health():
     free, total = torch.cuda.mem_get_info() if torch.cuda.is_available() else (0, 0)
-    return jsonify(ok=True, gpu=torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none',
+    ram_free, ram_used = ram_gb()
+    return jsonify(ok=True, ram_free_gb=ram_free, ram_used_gb=ram_used, gpu=torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none',
                    gpu_free_gb=round(free / 1e9, 1), gpu_total_gb=round(total / 1e9, 1),
                    rig=HAS_RIG, loaded=MODEL['name'], queue=QUEUE.qsize(),
                    running=sum(1 for j in JOBS.values() if j['status'] == 'running'),
