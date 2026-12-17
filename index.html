@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 3D Maker: picture to rigged 3D model, free</title>
+<meta name="description" content="Turn a picture into a textured 3D model with Hunyuan3D 2.1, then add bones with UniRig. Runs free on your own Google Colab GPU.">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">🧊</span><div><h1>AI 3D Maker</h1><p>Picture ➜ 3D model ➜ bones. Free, on your own Colab GPU.</p></div></div>
+  <div id="conn" class="conn off" title="Server status"><span class="dot"></span><span id="connText">Not connected</span></div>
+</header>
+
+<main>
+  <section class="left">
+    <!-- 1. connect -->
+    <div class="card" id="connectCard">
+      <h2>1 · Start your free GPU</h2>
+      <ol class="steps">
+        <li><a id="colabLink" class="btn small" target="_blank" rel="noopener">Open the Colab notebook ↗</a></li>
+        <li><b>Runtime ▸ Change runtime type ▸ T4 GPU</b>, then <b>Runtime ▸ Run all</b> (15 to 20 min the first time).</li>
+        <li>Click the <b>Open AI 3D Maker</b> link it shows. This page connects to it.</li>
+      </ol>
+      <details id="manual">
+        <summary>Or paste the address by hand</summary>
+        <label>Server address<input id="srvUrl" placeholder="https://something.trycloudflare.com"></label>
+        <label>Key<input id="srvKey" placeholder="key shown in Colab"></label>
+        <button id="btnConnect" class="btn small">Connect</button>
+      </details>
+      <p id="gpuInfo" class="muted"></p>
+    </div>
+
+    <!-- 2. make -->
+    <div class="card">
+      <h2>2 · Make a model</h2>
+      <div class="tabs">
+        <button class="tab active" data-mode="picture">From a picture</button>
+        <button class="tab" data-mode="model">From my model</button>
+      </div>
+
+      <div id="modelDrop" class="drop hidden">
+        <input type="file" id="modelFile" accept=".glb,.gltf,.obj,.fbx,.ply,.stl" hidden>
+        <div class="dropText">📦 Drop a model here (.glb .obj .fbx .ply .stl)<br><small>to add a texture and/or bones</small></div>
+        <div id="modelName" class="fileName"></div>
+      </div>
+
+      <div id="picDrop" class="drop">
+        <input type="file" id="picFile" accept="image/*" hidden>
+        <img id="picPreview" alt="" class="hidden">
+        <div class="dropText" id="picText">🖼️ Drop a picture here, click, or paste (Ctrl+V)<br><small>one object or character, full body, plain background is best</small></div>
+      </div>
+
+      <div class="opts">
+        <label class="check pic-only"><input type="checkbox" id="optBg" checked> Remove the background</label>
+        <label class="pic-only">Shape quality
+          <select id="optQuality">
+            <option value="draft">Draft (fastest)</option>
+            <option value="normal" selected>Normal</option>
+            <option value="high">High (slower)</option>
+          </select></label>
+        <label class="pic-only">Max faces
+          <select id="optFaces">
+            <option value="10000">10,000 (phone games)</option>
+            <option value="20000">20,000</option>
+            <option value="40000" selected>40,000</option>
+            <option value="80000">80,000</option>
+          </select></label>
+        <label class="check"><input type="checkbox" id="optTex" checked> Paint a texture (PBR)</label>
+        <label class="tex-only">Texture quality
+          <select id="optTexLevel">
+            <option value="fast" selected>Fast · 2K (safe on T4)</option>
+            <option value="normal">Normal · 4K</option>
+            <option value="high">High · 4K, 8 views (may run out of memory)</option>
+          </select></label>
+        <label class="check"><input type="checkbox" id="optRig"> Add bones (UniRig)</label>
+        <label class="pic-only">Seed <span class="row"><input id="optSeed" type="number" placeholder="random"><button id="btnDice" class="btn tiny" title="Random seed">🎲</button></span></label>
+      </div>
+      <button id="btnMake" class="btn big" disabled>✨ Make 3D model</button>
+      <p id="makeMsg" class="muted"></p>
+    </div>
+
+    <!-- 3. jobs -->
+    <div class="card">
+      <h2>3 · Your models <button id="btnRefresh" class="btn tiny" title="Refresh">↻</button></h2>
+      <div id="jobs" class="jobs"><p class="muted">Nothing yet.</p></div>
+    </div>
+  </section>
+
+  <section class="right">
+    <div class="viewerWrap card">
+      <div class="viewerBar">
+        <div class="seg" id="which">
+          <button data-f="shape" class="active">Shape</button>
+          <button data-f="textured">Textured</button>
+          <button data-f="rigged">With bones</button>
+        </div>
+        <div class="tools">
+          <label class="check"><input type="checkbox" id="vWire"> Wireframe</label>
+          <label class="check"><input type="checkbox" id="vBones" checked> Bones</label>
+          <label class="check"><input type="checkbox" id="vWiggle"> Wiggle test</label>
+          <label class="check"><input type="checkbox" id="vSpin"> Spin</label>
+          <select id="vBg" title="Background"><option value="dark">Dark</option><option value="light">Light</option><option value="grid">Grid</option></select>
+        </div>
+      </div>
+      <div id="viewer"><div id="viewerEmpty">Your 3D model shows here.<br><small>Drag to turn · scroll to zoom · right-drag to move</small></div></div>
+      <div class="viewerFoot">
+        <div id="vInfo" class="muted"></div>
+        <div id="downloads" class="downloads"></div>
+      </div>
+    </div>
+    <div class="card small-text">
+      <h2>Tips</h2>
+      <ul>
+        <li>Best pictures: one thing, whole body visible, front view, plain background. Make one with any image AI first.</li>
+        <li>On the free T4 a model takes about <b>1 to 2 min</b> for the shape, <b>4 to 8 min</b> with texture, <b>+3 to 5 min</b> for bones.</li>
+        <li>For game characters: 20,000 faces + texture + bones, then download the <b>.glb</b> (Godot, Unity, Blender, three.js) or <b>.fbx</b>.</li>
+        <li>"Wiggle test" moves every bone a little, so you can see if the skin follows.</li>
+        <li>Files are deleted when Colab stops. Download what you keep.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Made by Patrick Safari. Powered by <b>Tencent Hunyuan</b> (Hunyuan3D 2.1) and <b>UniRig</b> (VAST AI Research). Tencent is not affiliated with, and does not sponsor or endorse, this tool.
+  Hunyuan3D 2.1 is licensed under the <a href="LICENSE-Hunyuan3D-2.1.txt" target="_blank">Tencent Hunyuan 3D 2.1 Community License</a> (not available in the EU, UK or South Korea).
+  The models run on your own Google Colab; this page stores nothing. · <a href="https://github.com/PatrickSafari840/ai-3d-maker" target="_blank">Source code</a></p>
+</footer>
+<div id="toast"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

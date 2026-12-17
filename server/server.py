@@ -1,0 +1,360 @@
+# server.py: the AI 3D Maker job server. Runs on Google Colab (free T4 GPU), started by the notebook.
+# A job: picture -> Hunyuan3D 2.1 shape -> (PBR texture) -> (UniRig bones), or: your own model -> (texture) -> (bones).
+# The web page (GitHub Pages) talks to it through a cloudflared tunnel: POST /jobs, GET /jobs/<id>, GET /files/<id>/<name>.
+# Only one big model is in GPU memory at a time (the T4 has 15 GB: shape needs ~10 GB, texture more), so they are swapped.
+# Runs inside the Hunyuan venv (Python 3.10). UniRig runs as a separate program in its own venv (Python 3.11).
+import os, sys, json, time, uuid, threading, queue, traceback, subprocess, shutil, gc, zipfile, random, logging
+
+HY = os.environ.get('HY_DIR', '/content/Hunyuan3D-2.1')
+UNIRIG = os.environ.get('UNIRIG_DIR', '/content/UniRig')
+UNIRIG_VENV = os.environ.get('UNIRIG_VENV', '/content/venv_ur')
+WORK = os.environ.get('WORK_DIR', '/content/jobs')
+KEY = os.environ.get('ACCESS_KEY', '')
+PORT = int(os.environ.get('PORT', '8000'))
+os.makedirs(WORK, exist_ok=True)
+os.chdir(HY)
+sys.path.insert(0, os.path.join(HY, 'hy3dshape'))
+sys.path.insert(0, os.path.join(HY, 'hy3dpaint'))
+try:
+    from torchvision_fix import apply_fix
+    apply_fix()
+except Exception as e:
+    print('torchvision fix skipped:', e)
+
+import torch, trimesh
+from PIL import Image
+from flask import Flask, request, jsonify, send_from_directory, Response
+
+HAS_RIG = os.path.exists(os.path.join(UNIRIG_VENV, 'bin', 'python')) and os.path.isdir(UNIRIG)
+QUALITY = {  # steps, octree resolution
+    'draft': (20, 256),
+    'normal': (30, 320),
+    'high': (50, 384),
+}
+TEXTURE = {  # views, view resolution, texture size (T4-safe first)
+    'fast': (6, 512, 2048),
+    'normal': (6, 512, 4096),
+    'high': (8, 768, 4096),   # may run out of memory on a T4
+}
+
+# ---------- models (one big model in the GPU at a time) ----------
+MODEL = {'name': None, 'obj': None}
+RMBG = None
+
+def unload():
+    if MODEL['obj'] is not None:
+        MODEL['obj'] = None
+        MODEL['name'] = None
+    gc.collect()
+    torch.cuda.empty_cache()
+
+def get_shape():
+    if MODEL['name'] != 'shape':
+        unload()
+        from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline
+        MODEL['obj'] = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
+            'tencent/Hunyuan3D-2.1', subfolder='hunyuan3d-dit-v2-1', use_safetensors=False, device='cuda')
+        MODEL['name'] = 'shape'
+    return MODEL['obj']
+
+def get_paint(level):
+    views, res, tex = TEXTURE[level]
+    name = f'paint-{level}'
+    if MODEL['name'] != name:
+        unload()
+        from textureGenPipeline import Hunyuan3DPaintPipeline, Hunyuan3DPaintConfig
+        conf = Hunyuan3DPaintConfig(max_num_view=views, resolution=res)
+        conf.realesrgan_ckpt_path = os.path.join(HY, 'hy3dpaint/ckpt/RealESRGAN_x4plus.pth')
+        conf.multiview_cfg_path = os.path.join(HY, 'hy3dpaint/cfgs/hunyuan-paint-pbr.yaml')
+        conf.custom_pipeline = os.path.join(HY, 'hy3dpaint/hunyuanpaintpbr')
+        conf.texture_size = tex
+        conf.render_size = min(2048, tex)
+        MODEL['obj'] = Hunyuan3DPaintPipeline(conf)
+        MODEL['name'] = name
+    return MODEL['obj']
+
+def remove_bg(img):
+    global RMBG
+    if RMBG is None:
+        from hy3dshape.rembg import BackgroundRemover
+        RMBG = BackgroundRemover()
+    return RMBG(img.convert('RGB'))
+
+# ---------- jobs ----------
+JOBS = {}
+QUEUE = queue.Queue()
+LOCK = threading.Lock()
+
+def public(j):
+    return {k: j[k] for k in ('id', 'status', 'stage', 'progress', 'files', 'error', 'created', 'started', 'finished', 'opt', 'name', 'log', 'times')}
+
+def save(j):
+    with open(os.path.join(WORK, j['id'], 'job.json'), 'w') as f:
+        json.dump(public(j), f)
+
+def stage(j, text, progress):
+    j['stage'] = text
+    j['progress'] = progress
+    j['times'][text] = time.time()
+    j['log'].append(time.strftime('%H:%M:%S ') + text)
+    print(f"[{j['id']}] {text}", flush=True)
+    save(j)
+
+def add_file(j, label, name):
+    if os.path.exists(os.path.join(WORK, j['id'], name)):
+        j['files'][label] = name
+        save(j)
+
+def run(cmd, j, cwd, env=None):
+    p = subprocess.run(cmd, cwd=cwd, env=env, shell=True, capture_output=True, text=True)
+    out = (p.stdout + p.stderr).strip().splitlines()
+    j['log'] += ['  ' + l for l in out[-15:]]
+    if p.returncode != 0:
+        raise RuntimeError(f'command failed ({p.returncode}): {cmd}\n' + '\n'.join(out[-30:]))
+    return out
+
+def load_mesh(path):
+    m = trimesh.load(path, force='mesh')
+    return m
+
+def do_job(j):
+    d = os.path.join(WORK, j['id'])
+    o = j['opt']
+    seed = int(o.get('seed') or 0) or random.randint(1, 2**31 - 1)
+    o['seed'] = seed
+    picture = None
+    pic_path = os.path.join(d, 'input.png')
+    if os.path.exists(pic_path):
+        picture = Image.open(pic_path)
+        if o.get('remove_bg', True) or picture.mode != 'RGBA':
+            stage(j, 'Removing the background', 3)
+            picture = remove_bg(picture)
+        picture.save(os.path.join(d, 'input_clean.png'))
+        add_file(j, 'picture', 'input_clean.png')
+
+    # 1. shape
+    model_in = j.get('model_in')
+    if model_in:
+        stage(j, 'Reading your model', 8)
+        mesh = load_mesh(os.path.join(d, model_in))
+        mesh.export(os.path.join(d, 'shape.glb'))
+        mesh.export(os.path.join(d, 'shape.obj'))
+    else:
+        if picture is None:
+            raise RuntimeError('no picture')
+        stage(j, 'Loading the shape model', 6)
+        pipe = get_shape()
+        steps, octree = QUALITY.get(o.get('quality', 'normal'), QUALITY['normal'])
+        stage(j, f'Making the shape ({steps} steps)', 12)
+        from hy3dshape.pipelines import export_to_trimesh
+        from hy3dshape.postprocessors import FaceReducer, FloaterRemover, DegenerateFaceRemover
+        out = pipe(image=picture, num_inference_steps=steps, guidance_scale=float(o.get('guidance', 5.0)),
+                   generator=torch.Generator().manual_seed(seed), octree_resolution=octree,
+                   num_chunks=8000, output_type='mesh')
+        mesh = export_to_trimesh(out)[0]
+        stage(j, 'Cleaning the shape', 35)
+        mesh = FloaterRemover()(mesh)
+        mesh = DegenerateFaceRemover()(mesh)
+        mesh = FaceReducer()(mesh, max_facenum=int(o.get('faces', 40000)))
+        for ext in ('glb', 'obj', 'stl'):
+            mesh.export(os.path.join(d, 'shape.' + ext))
+    j['stats'] = {'faces': int(len(mesh.faces)), 'vertices': int(len(mesh.vertices))}
+    add_file(j, 'shape', 'shape.glb')
+    add_file(j, 'shape_obj', 'shape.obj')
+    add_file(j, 'shape_stl', 'shape.stl')
+    last = 'shape.glb'
+
+    # 2. texture (PBR: colour + metal + roughness)
+    if o.get('texture') and picture is not None:
+        level = o.get('texture_level', 'fast')
+        stage(j, 'Loading the texture model', 40)
+        paint = get_paint(level)
+        stage(j, 'Painting the texture', 45)
+        out_obj = paint(mesh_path=os.path.join(d, 'shape.obj'), image_path=picture,
+                        output_mesh_path=os.path.join(d, 'textured.obj'), use_remesh=True, save_glb=False)
+        stage(j, 'Packing the textured model', 70)
+        from convert_utils import create_glb_with_pbr_materials
+        tex = {'albedo': out_obj.replace('.obj', '.jpg'),
+               'metallic': out_obj.replace('.obj', '_metallic.jpg'),
+               'roughness': out_obj.replace('.obj', '_roughness.jpg')}
+        here = os.getcwd()
+        os.chdir(d)   # it writes mr_combined.png into the current folder
+        try:
+            create_glb_with_pbr_materials(out_obj, tex, os.path.join(d, 'textured.glb'))
+        finally:
+            os.chdir(here)
+        add_file(j, 'textured', 'textured.glb')
+        last = 'textured.glb'
+
+    # 3. bones (UniRig: skeleton -> skin weights -> merge onto the model)
+    if o.get('rig'):
+        if not HAS_RIG:
+            raise RuntimeError('UniRig is not installed on this Colab (set RIG = True in the notebook and run it again)')
+        unload()   # give UniRig the whole GPU
+        env = dict(os.environ)
+        env['PATH'] = os.path.join(UNIRIG_VENV, 'bin') + ':' + env['PATH']
+        env['VIRTUAL_ENV'] = UNIRIG_VENV
+        env.pop('PYTHONPATH', None)
+        src = os.path.join(d, last)
+        rseed = int(o.get('rig_seed') or 12345)
+        stage(j, 'Finding the bones', 75)
+        run(f'bash launch/inference/generate_skeleton.sh --input "{src}" --output "{d}/skeleton.fbx" --seed {rseed}', j, UNIRIG, env)
+        stage(j, 'Weighting the skin', 85)
+        run(f'bash launch/inference/generate_skin.sh --input "{d}/skeleton.fbx" --output "{d}/skin.fbx"', j, UNIRIG, env)
+        stage(j, 'Putting the bones in the model', 93)
+        run(f'bash launch/inference/merge.sh --source "{d}/skin.fbx" --target "{src}" --output "{d}/rigged.glb"', j, UNIRIG, env)
+        add_file(j, 'rigged', 'rigged.glb')
+        try:
+            run(f'bash launch/inference/merge.sh --source "{d}/skin.fbx" --target "{src}" --output "{d}/rigged.fbx"', j, UNIRIG, env)
+            add_file(j, 'rigged_fbx', 'rigged.fbx')
+        except Exception as e:
+            j['log'].append('FBX copy skipped: ' + str(e)[:200])
+
+    stage(j, 'Zipping the files', 98)
+    with zipfile.ZipFile(os.path.join(d, 'all_files.zip'), 'w', zipfile.ZIP_DEFLATED) as z:
+        for name in sorted(os.listdir(d)):
+            if name.endswith(('.glb', '.obj', '.mtl', '.stl', '.fbx', '.jpg', '.png')) and not name.startswith('white_mesh'):
+                z.write(os.path.join(d, name), name)
+    add_file(j, 'zip', 'all_files.zip')
+
+def worker():
+    while True:
+        jid = QUEUE.get()
+        j = JOBS.get(jid)
+        if not j or j['status'] == 'cancelled':
+            continue
+        j['status'] = 'running'
+        j['started'] = time.time()
+        try:
+            do_job(j)
+            j['status'] = 'done'
+            j['stage'] = 'Done'
+            j['progress'] = 100
+        except torch.cuda.OutOfMemoryError:
+            traceback.print_exc()
+            unload()
+            j['status'] = 'error'
+            j['error'] = 'The GPU ran out of memory. Try texture quality "fast", fewer faces, or quality "draft".'
+        except Exception as e:
+            traceback.print_exc()
+            j['status'] = 'error'
+            j['error'] = str(e)[-1500:]
+        j['finished'] = time.time()
+        save(j)
+
+def load_old_jobs():
+    for jid in os.listdir(WORK):
+        p = os.path.join(WORK, jid, 'job.json')
+        if os.path.exists(p):
+            try:
+                j = json.load(open(p))
+                if j['status'] in ('queued', 'running'):
+                    j['status'] = 'error'
+                    j['error'] = 'The server restarted during this job.'
+                j.setdefault('times', {})
+                JOBS[jid] = j
+            except Exception:
+                pass
+
+# ---------- web API ----------
+app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = 90 * 1024 * 1024
+logging.getLogger('werkzeug').setLevel(logging.ERROR)
+
+@app.after_request
+def cors(r):
+    r.headers['Access-Control-Allow-Origin'] = '*'
+    r.headers['Access-Control-Allow-Headers'] = 'Content-Type, X-Key'
+    r.headers['Access-Control-Allow-Methods'] = 'GET, POST, DELETE, OPTIONS'
+    return r
+
+@app.before_request
+def check_key():
+    if request.method == 'OPTIONS':
+        return Response(status=204)
+    if KEY and request.path != '/health':
+        if (request.headers.get('X-Key') or request.args.get('key')) != KEY:
+            return jsonify(error='wrong key'), 403
+
+@app.route('/')
+def home():
+    return jsonify(ok=True, app='AI 3D Maker server', see='/health')
+
+@app.route('/health')
+def health():
+    free, total = torch.cuda.mem_get_info() if torch.cuda.is_available() else (0, 0)
+    return jsonify(ok=True, gpu=torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none',
+                   gpu_free_gb=round(free / 1e9, 1), gpu_total_gb=round(total / 1e9, 1),
+                   rig=HAS_RIG, loaded=MODEL['name'], queue=QUEUE.qsize(),
+                   running=sum(1 for j in JOBS.values() if j['status'] == 'running'),
+                   needs_key=bool(KEY))
+
+@app.route('/jobs', methods=['GET'])
+def list_jobs():
+    js = sorted(JOBS.values(), key=lambda j: j['created'], reverse=True)
+    return jsonify([public(j) for j in js])
+
+@app.route('/jobs', methods=['POST'])
+def new_job():
+    jid = time.strftime('%m%d-%H%M%S-') + uuid.uuid4().hex[:4]
+    d = os.path.join(WORK, jid)
+    os.makedirs(d)
+    try:
+        opt = json.loads(request.form.get('options') or '{}')
+    except Exception:
+        opt = {}
+    pic = request.files.get('image')
+    model = request.files.get('model')
+    if not pic and not model:
+        shutil.rmtree(d)
+        return jsonify(error='send a picture or a model'), 400
+    if pic:
+        Image.open(pic.stream).save(os.path.join(d, 'input.png'))
+    model_in = None
+    if model:
+        ext = os.path.splitext(model.filename or '')[1].lower()
+        if ext not in ('.glb', '.gltf', '.obj', '.fbx', '.ply', '.stl'):
+            shutil.rmtree(d)
+            return jsonify(error='model must be .glb, .obj, .fbx, .ply or .stl'), 400
+        model_in = 'model_in' + ext
+        model.save(os.path.join(d, model_in))
+    name = (request.form.get('name') or (pic.filename if pic else model.filename) or 'model')[:60]
+    j = {'id': jid, 'status': 'queued', 'stage': 'Waiting in line', 'progress': 0, 'files': {}, 'error': None,
+         'created': time.time(), 'started': None, 'finished': None, 'opt': opt, 'name': name, 'log': [], 'times': {},
+         'model_in': model_in}
+    JOBS[jid] = j
+    save(j)
+    QUEUE.put(jid)
+    return jsonify(public(j))
+
+@app.route('/jobs/<jid>', methods=['GET'])
+def get_job(jid):
+    j = JOBS.get(jid)
+    if not j:
+        return jsonify(error='no such job'), 404
+    r = public(j)
+    r['position'] = list(QUEUE.queue).index(jid) + 1 if jid in QUEUE.queue else 0
+    r['stats'] = j.get('stats')
+    return jsonify(r)
+
+@app.route('/jobs/<jid>', methods=['DELETE'])
+def delete_job(jid):
+    j = JOBS.get(jid)
+    if not j:
+        return jsonify(error='no such job'), 404
+    if j['status'] == 'running':
+        return jsonify(error='this job is running; wait for it to finish'), 409
+    j['status'] = 'cancelled'
+    JOBS.pop(jid, None)
+    shutil.rmtree(os.path.join(WORK, jid), ignore_errors=True)
+    return jsonify(ok=True)
+
+@app.route('/files/<jid>/<path:name>')
+def files(jid, name):
+    return send_from_directory(os.path.join(WORK, jid), name, as_attachment=request.args.get('download') == '1')
+
+if __name__ == '__main__':
+    load_old_jobs()
+    threading.Thread(target=worker, daemon=True).start()
+    print(f'AI 3D Maker server on port {PORT}; GPU: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none"}; bones: {HAS_RIG}', flush=True)
+    app.run(host='127.0.0.1', port=PORT, threaded=True)
