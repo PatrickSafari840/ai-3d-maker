@@ -52,7 +52,7 @@ V=$(basename $CUDA12); V=${V#cuda-}; V=${V/./-}   # e.g. 12-9
 # PyTorch's headers include cuBLAS / cuSPARSE / cuSOLVER / cuRAND / cuFFT headers
 [ -f $CUDA12/include/cusparse.h ] || apt-get -qq -y install libcublas-dev-$V libcusparse-dev-$V libcusolver-dev-$V libcurand-dev-$V libcufft-dev-$V cuda-nvtx-$V cuda-cudart-dev-$V > /dev/null
 echo "using $CUDA12"
-export CUDA_HOME=$CUDA12 PATH=$CUDA12/bin:$PATH TORCH_CUDA_ARCH_LIST="7.5;8.0;8.6;8.9+PTX"
+export CUDA_HOME=$CUDA12 PATH=$CUDA12/bin:$PATH TORCH_CUDA_ARCH_LIST="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1)" MAX_JOBS=4
 
 step "build the rasterizer (CUDA)"
 (cd hy3dpaint/custom_rasterizer && $PIP --no-build-isolation .)
