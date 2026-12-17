@@ -3,6 +3,9 @@
 set -e
 unset UV_SYSTEM_PYTHON UV_PYTHON PIP_TARGET
 step() { echo "STEP $1"; }
+LOG=/tmp/install_unirig_full.log; : > $LOG
+exec > >(tee -a $LOG) 2>&1
+trap 'sleep 1; echo "---- error lines ----"; grep -iE "error|fatal|mismatch|no such|not found|unsupported|requires" $LOG | grep -v "^STEP" | tail -25' ERR
 command -v uv > /dev/null || pip -q install uv
 
 step "UniRig code"

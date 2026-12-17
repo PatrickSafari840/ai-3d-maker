@@ -3,6 +3,9 @@
 set -e
 unset UV_SYSTEM_PYTHON UV_PYTHON PIP_TARGET
 step() { echo "STEP $1"; }
+LOG=/tmp/install_hunyuan_full.log; : > $LOG
+exec > >(tee -a $LOG) 2>&1
+trap 'sleep 1; echo "---- error lines ----"; grep -iE "error|fatal|mismatch|no such|not found|unsupported|requires" $LOG | grep -v "^STEP" | tail -25' ERR
 
 step "system libraries"
 apt-get -qq -y install libxrender1 libxi6 libxkbcommon0 libsm6 libgl1 libegl1 > /dev/null 2>&1 || true
