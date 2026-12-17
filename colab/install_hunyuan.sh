@@ -31,6 +31,7 @@ step "Python packages"
 grep -v -E "extra-index-url|deepspeed|gradio|fastapi|uvicorn|pythreejs|cupy|open3d|^bpy" requirements.txt > /tmp/req_hy.txt
 $PIP --no-build-isolation-package basicsr -r /tmp/req_hy.txt flask https://download.blender.org/pypi/bpy/bpy-4.0.0-cp310-cp310-manylinux_2_28_x86_64.whl
 
+if ! $PY -c "import torch, custom_rasterizer" 2> /dev/null; then
 step "CUDA 12 compiler"
 # PyTorch 2.5.1 is built with CUDA 12.4; its extensions must be compiled with a CUDA 12 nvcc (Colab's may be newer)
 CUDA12=""
@@ -56,6 +57,7 @@ export CUDA_HOME=$CUDA12 PATH=$CUDA12/bin:$PATH TORCH_CUDA_ARCH_LIST="$(nvidia-s
 
 step "build the rasterizer (CUDA)"
 (cd hy3dpaint/custom_rasterizer && $PIP --no-build-isolation .)
+fi
 
 step "build the mesh painter"
 (cd hy3dpaint/DifferentiableRenderer && c++ -O3 -Wall -shared -std=c++11 -fPIC $($PY -m pybind11 --includes) mesh_inpaint_processor.cpp \
@@ -73,5 +75,5 @@ snapshot_download('facebook/dinov2-giant', allow_patterns=['*.json', '*.safetens
 EOF
 
 step "check"
-$PY -c "import custom_rasterizer, torch, bpy, flask; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())"
+$PY -c "import torch, custom_rasterizer, bpy, flask; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())"
 echo "DONE"
