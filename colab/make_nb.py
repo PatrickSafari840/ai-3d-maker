@@ -40,13 +40,13 @@ def sh(title, cmd):
     print(f'ok ({time.time() - t:.0f} s)')""")
 
 code("""#@title 2. Install Hunyuan3D 2.1 (about 8 minutes)
-HYENV = 'cd /content/Hunyuan3D-2.1 && export VIRTUAL_ENV=/content/venv_hy PATH=/content/venv_hy/bin:$PATH\\n'
+HYENV = 'unset UV_SYSTEM_PYTHON UV_PYTHON; cd /content/Hunyuan3D-2.1 && export VIRTUAL_ENV=/content/venv_hy PATH=/content/venv_hy/bin:$PATH\\n'
 sh('system libraries', 'apt-get -qq -y install libxrender1 libxi6 libxkbcommon0 libsm6 libgl1 libegl1 > /dev/null 2>&1 || true; pip -q install uv')
-sh('download Hunyuan3D 2.1 code', 'cd /content; [ -d Hunyuan3D-2.1 ] || git clone -q --depth 1 https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1; [ -d /content/venv_hy ] || uv venv -q -p 3.10 /content/venv_hy')
-sh('PyTorch 2.5.1', HYENV + 'uv pip install -q torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu124 && uv pip install -q setuptools wheel ninja pybind11')
+sh('download Hunyuan3D 2.1 code', 'cd /content; [ -d Hunyuan3D-2.1 ] || git clone -q --depth 1 https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1; [ -d /content/venv_hy ] || UV_SYSTEM_PYTHON= uv venv -q --python-preference only-managed -p 3.10 /content/venv_hy')
+sh('PyTorch 2.5.1', HYENV + 'uv pip install --python $VIRTUAL_ENV/bin/python -q torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu124 && uv pip install --python $VIRTUAL_ENV/bin/python -q setuptools wheel ninja pybind11')
 # the full list minus what this server does not use (gradio demo, deepspeed, cupy, open3d, pythreejs, slow mirrors)
-sh('Python packages', HYENV + 'grep -v -E "extra-index-url|deepspeed|gradio|fastapi|uvicorn|pythreejs|cupy|open3d" requirements.txt > /tmp/req_hy.txt && uv pip install -q --no-build-isolation-package basicsr -r /tmp/req_hy.txt flask')
-sh('build the rasterizer (CUDA)', HYENV + 'cd hy3dpaint/custom_rasterizer && uv pip install -q --no-build-isolation .')
+sh('Python packages', HYENV + 'grep -v -E "extra-index-url|deepspeed|gradio|fastapi|uvicorn|pythreejs|cupy|open3d" requirements.txt > /tmp/req_hy.txt && uv pip install --python $VIRTUAL_ENV/bin/python -q --no-build-isolation-package basicsr -r /tmp/req_hy.txt flask')
+sh('build the rasterizer (CUDA)', HYENV + 'cd hy3dpaint/custom_rasterizer && uv pip install --python $VIRTUAL_ENV/bin/python -q --no-build-isolation .')
 sh('build the mesh painter', HYENV + r\'\'\'cd hy3dpaint/DifferentiableRenderer && c++ -O3 -Wall -shared -std=c++11 -fPIC $(python -m pybind11 --includes) mesh_inpaint_processor.cpp -o mesh_inpaint_processor$(python -c "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX'))")\'\'\')
 sh('RealESRGAN weights', HYENV + 'mkdir -p hy3dpaint/ckpt && ([ -f hy3dpaint/ckpt/RealESRGAN_x4plus.pth ] || wget -q https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth -P hy3dpaint/ckpt)')
 sh('model weights (about 15 GB)', HYENV + \'\'\'python -c "
@@ -59,10 +59,10 @@ print('✅ Hunyuan3D 2.1 ready')""")
 
 code("""#@title 3. Install UniRig for bones (about 6 minutes; skipped if RIG is off)
 if RIG:
-    URENV = 'cd /content/UniRig && export VIRTUAL_ENV=/content/venv_ur PATH=/content/venv_ur/bin:$PATH\\n'
-    sh('download UniRig code', 'cd /content; [ -d UniRig ] || git clone -q --depth 1 https://github.com/VAST-AI-Research/UniRig; [ -d /content/venv_ur ] || uv venv -q -p 3.11 /content/venv_ur')
-    sh('PyTorch 2.5.1 (UniRig)', URENV + 'uv pip install -q torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu124')
-    sh('UniRig packages', URENV + 'grep -v -E "flash_attn|wandb" requirements.txt > /tmp/req_ur.txt && uv pip install -q -r /tmp/req_ur.txt spconv-cu124 && uv pip install -q torch_scatter torch_cluster -f https://data.pyg.org/whl/torch-2.5.0+cu124.html && uv pip install -q numpy==1.26.4')
+    URENV = 'unset UV_SYSTEM_PYTHON UV_PYTHON; cd /content/UniRig && export VIRTUAL_ENV=/content/venv_ur PATH=/content/venv_ur/bin:$PATH\\n'
+    sh('download UniRig code', 'cd /content; [ -d UniRig ] || git clone -q --depth 1 https://github.com/VAST-AI-Research/UniRig; [ -d /content/venv_ur ] || UV_SYSTEM_PYTHON= uv venv -q --python-preference only-managed -p 3.11 /content/venv_ur')
+    sh('PyTorch 2.5.1 (UniRig)', URENV + 'uv pip install --python $VIRTUAL_ENV/bin/python -q torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu124')
+    sh('UniRig packages', URENV + 'grep -v -E "flash_attn|wandb" requirements.txt > /tmp/req_ur.txt && uv pip install --python $VIRTUAL_ENV/bin/python -q -r /tmp/req_ur.txt spconv-cu124 && uv pip install --python $VIRTUAL_ENV/bin/python -q torch_scatter torch_cluster -f https://data.pyg.org/whl/torch-2.5.0+cu124.html && uv pip install --python $VIRTUAL_ENV/bin/python -q numpy==1.26.4')
     # the T4 has no flash-attention 2 and no fast bfloat16: use standard attention and float32
     sh('T4 settings', URENV + "sed -i 's/flash_attention_2/sdpa/' configs/model/*.yaml && sed -i 's/precision: bf16-mixed/precision: 32/' configs/task/*.yaml")
     sh('check', URENV + 'python -c "import bpy, spconv, torch_scatter, torch_cluster; print(1)"')
