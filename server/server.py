@@ -4,6 +4,7 @@
 # Only one big model is in GPU memory at a time (the T4 has 15 GB: shape needs ~10 GB, texture more), so they are swapped.
 # Runs inside the Hunyuan venv (Python 3.10). UniRig runs as a separate program in its own venv (Python 3.11).
 import os, sys, json, time, uuid, threading, queue, traceback, subprocess, shutil, gc, zipfile, random, logging
+os.environ["MPLBACKEND"] = "Agg"   # Colab sets an inline notebook backend that does not work outside the notebook
 
 HY = os.environ.get('HY_DIR', '/content/Hunyuan3D-2.1')
 UNIRIG = os.environ.get('UNIRIG_DIR', '/content/UniRig')
