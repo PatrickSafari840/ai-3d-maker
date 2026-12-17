@@ -24,8 +24,9 @@ $PIP setuptools wheel ninja pybind11
 
 step "Python packages"
 # the full list minus what this server does not use (gradio demo, deepspeed, cupy, open3d, pythreejs, slow mirrors)
-grep -v -E "extra-index-url|deepspeed|gradio|fastapi|uvicorn|pythreejs|cupy|open3d" requirements.txt > /tmp/req_hy.txt
-$PIP --no-build-isolation-package basicsr -r /tmp/req_hy.txt flask
+# bpy 4.0 for Python 3.10 is only on Blender's own index
+grep -v -E "extra-index-url|deepspeed|gradio|fastapi|uvicorn|pythreejs|cupy|open3d|^bpy" requirements.txt > /tmp/req_hy.txt
+$PIP --no-build-isolation-package basicsr -r /tmp/req_hy.txt flask https://download.blender.org/pypi/bpy/bpy-4.0.0-cp310-cp310-manylinux_2_28_x86_64.whl
 
 step "build the rasterizer (CUDA)"
 (cd hy3dpaint/custom_rasterizer && $PIP --no-build-isolation .)
