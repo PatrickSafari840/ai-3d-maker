@@ -41,6 +41,8 @@ input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--accent); }
 .fileName { color: var(--accent); font-size: 13px; margin-top: 6px; word-break: break-all; }
 .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 .opts label.check { grid-column: span 2; }
+.opts label, .opts select { min-width: 0; width: 100%; }
+#viewerEmpty { flex-direction: column; }
 .hidden { display: none !important; }
 .jobs { display: flex; flex-direction: column; gap: 8px; max-height: 520px; overflow: auto; }
 .job { display: grid; grid-template-columns: 52px 1fr auto; gap: 10px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; background: #121722; }
