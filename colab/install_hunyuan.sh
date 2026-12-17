@@ -70,7 +70,10 @@ mkdir -p hy3dpaint/ckpt
 step "model weights (about 15 GB)"
 $PY - <<'EOF'
 from huggingface_hub import snapshot_download
-snapshot_download('tencent/Hunyuan3D-2.1', allow_patterns=['hunyuan3d-dit-v2-1/*', 'hunyuan3d-vae-v2-1/*', 'hunyuan3d-paintpbr-v2-1/*'])
+import os
+# the shape loader looks in ~/.cache/hy3dgen, the texture loader in the normal Hugging Face cache
+snapshot_download('tencent/Hunyuan3D-2.1', allow_patterns=['hunyuan3d-dit-v2-1/*'], local_dir=os.path.expanduser('~/.cache/hy3dgen/tencent/Hunyuan3D-2.1'))
+snapshot_download('tencent/Hunyuan3D-2.1', allow_patterns=['hunyuan3d-paintpbr-v2-1/*'])
 snapshot_download('facebook/dinov2-giant', allow_patterns=['*.json', '*.safetensors', '*.txt'])
 EOF
 

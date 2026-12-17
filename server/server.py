@@ -16,7 +16,7 @@ os.chdir(HY)
 sys.path.insert(0, os.path.join(HY, 'hy3dshape'))
 sys.path.insert(0, os.path.join(HY, 'hy3dpaint'))
 try:
-    from torchvision_fix import apply_fix
+    from utils.torchvision_fix import apply_fix   # hy3dpaint/utils (needed by RealESRGAN on new torchvision)
     apply_fix()
 except Exception as e:
     print('torchvision fix skipped:', e)
@@ -49,11 +49,37 @@ def unload():
     torch.cuda.empty_cache()
 
 def get_shape():
+    # Low-memory loader: free Colab has 12.7 GB of RAM, and the normal loader builds the 3.3B model in float32 on the
+    # CPU (13 GB) before copying the weights. Here the model is built in float16 directly on the GPU, and the
+    # checkpoint is memory-mapped instead of read into RAM.
     if MODEL['name'] != 'shape':
         unload()
-        from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline
-        MODEL['obj'] = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
-            'tencent/Hunyuan3D-2.1', subfolder='hunyuan3d-dit-v2-1', use_safetensors=False, device='cuda')
+        import yaml
+        from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline, instantiate_from_config
+        from hy3dshape.utils import smart_load_model
+        cfg_path, ckpt_path = smart_load_model('tencent/Hunyuan3D-2.1', subfolder='hunyuan3d-dit-v2-1',
+                                               use_safetensors=False, variant='fp16')
+        config = yaml.safe_load(open(cfg_path))
+        ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=True, mmap=True)
+        old = torch.get_default_dtype()
+        torch.set_default_dtype(torch.float16)
+        try:
+            with torch.device('cuda'):
+                model = instantiate_from_config(config['model'])
+                model.load_state_dict(ckpt['model'])
+                vae = instantiate_from_config(config['vae'])
+                vae.load_state_dict(ckpt['vae'], strict=False)
+                conditioner = instantiate_from_config(config['conditioner'])
+                if 'conditioner' in ckpt:
+                    conditioner.load_state_dict(ckpt['conditioner'])
+                image_processor = instantiate_from_config(config['image_processor'])
+                scheduler = instantiate_from_config(config['scheduler'])
+        finally:
+            torch.set_default_dtype(old)
+        del ckpt
+        gc.collect()
+        MODEL['obj'] = Hunyuan3DDiTFlowMatchingPipeline(vae=vae, model=model, scheduler=scheduler, conditioner=conditioner,
+                                                        image_processor=image_processor, device='cuda', dtype=torch.float16)
         MODEL['name'] = 'shape'
     return MODEL['obj']
 
