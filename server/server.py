@@ -253,6 +253,8 @@ def do_job(j):
         mesh = load_mesh(os.path.join(d, model_in))
         mesh.export(os.path.join(d, 'shape.glb'))
         mesh.export(os.path.join(d, 'shape.obj'))
+        if model_in.endswith(('.glb', '.fbx')):
+            j['rig_src'] = model_in   # bones go on the original file, so its texture and materials are kept
     else:
         if picture is None:
             raise RuntimeError('no picture')
@@ -277,7 +279,7 @@ def do_job(j):
     add_file(j, 'shape', 'shape.glb')
     add_file(j, 'shape_obj', 'shape.obj')
     add_file(j, 'shape_stl', 'shape.stl')
-    last = 'shape.glb'
+    last = j.get('rig_src') or 'shape.glb'
 
     # 2. texture (PBR: colour + metal + roughness)
     if o.get('texture') and picture is not None:
@@ -287,6 +289,7 @@ def do_job(j):
         stage(j, 'Painting the texture', 45)
         out_obj = paint(mesh_path=os.path.join(d, 'shape.obj'), image_path=picture,
                         output_mesh_path=os.path.join(d, 'textured.obj'), use_remesh=True, save_glb=False)
+        del paint   # or unload() cannot free the texture model and UniRig runs out of GPU memory
         stage(j, 'Packing the textured model', 70)
         from convert_utils import create_glb_with_pbr_materials
         tex = {'albedo': out_obj.replace('.obj', '.jpg'),
@@ -317,7 +320,7 @@ def do_job(j):
             def need(name, what):
                 # UniRig's scripts end with exit code 0 even when Python failed: check the file is really there
                 if not os.path.exists(os.path.join(d, name)):
-                    tail = [l.strip() for l in j['log'][-40:] if 'Error' in l or 'error' in l]
+                    tail = [l.strip() for l in j['log'][-40:] if 'rror' in l or 'out of memory' in l]
                     raise RuntimeError(what + ' failed' + (': ' + tail[-1][:300] if tail else ''))
             run(f'bash launch/inference/generate_skeleton.sh --input "{src}" --output "{d}/skeleton.fbx" --seed {rseed}', j, UNIRIG, env)
             need('skeleton.fbx', 'Finding the bones')

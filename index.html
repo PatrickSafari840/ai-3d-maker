@@ -98,12 +98,13 @@
     <div class="card" id="batchCard">
       <h2>⚡ Many pictures at once (batch)</h2>
       <p class="muted" style="margin:0 0 8px">Uses the settings of step 2. Every connected GPU takes the next picture as soon as it is free.
-        Finished models are saved straight into a folder on your computer.</p>
+        Finished models are saved straight into a folder on your computer.
+        You can also add finished models (.glb): they only get bones (turn on "Add bones").</p>
       <div class="row wrap">
         <button id="bPick" class="btn tiny">🖼️ Add pictures</button>
         <button id="bPickDir" class="btn tiny">📁 Add a folder of pictures</button>
         <button id="bClear" class="btn tiny">Clear</button>
-        <input type="file" id="bFiles" accept="image/*" multiple hidden>
+        <input type="file" id="bFiles" accept="image/*,.glb,.fbx,.obj,.ply,.stl" multiple hidden>
         <input type="file" id="bDir" webkitdirectory hidden>
       </div>
       <div class="row wrap" style="margin-top:8px">

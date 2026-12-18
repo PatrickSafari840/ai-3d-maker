@@ -310,12 +310,13 @@ renderer.setAnimationLoop(() => {
 // a picture on a server that is gone for 90 s goes back in line. Reopen later with the same pictures + folder: saved ones are skipped.
 const B = { items: [], running: false, dir: null, busy: false, t0: 0, doneSecs: [] };
 const IMG = /\.(png|jpe?g|webp|bmp)$/i;
+const MODEL_EXT = /\.(glb|fbx|obj|ply|stl)$/i;   // a finished model in the batch: only the steps it still needs (bones)
 function cleanName(n) { return n.replace(/\.[^.]+$/, '').replace(/[^\w\- ]+/g, '_').trim().slice(0, 60) || 'model'; }
 function addBatchFiles(files) {
   const names = new Set(B.items.map((i) => i.name));
   let n = 0;
   for (const f of files) {
-    if (!f.type.startsWith('image/') && !IMG.test(f.name)) continue;
+    if (!f.type.startsWith('image/') && !IMG.test(f.name) && !MODEL_EXT.test(f.name)) continue;
     let name = cleanName(f.name), k = 2;
     while (names.has(name)) name = cleanName(f.name) + '_' + k++;
     names.add(name);
@@ -380,7 +381,7 @@ async function send(it, srv) {
   it.status = 'sent'; it.srv = srv; it.sentAt = Date.now(); srv.batchBusy = true;
   const fd = new FormData();
   fd.append('options', JSON.stringify(B.opt));
-  fd.append('image', it.file, it.file.name);
+  fd.append(MODEL_EXT.test(it.file.name) ? 'model' : 'image', it.file, it.file.name);
   fd.append('name', it.name);
   try { it.jid = (await api(srv, '/jobs', { method: 'POST', body: fd })).id; }
   catch (e) { it.status = 'pending'; it.srv = null; srv.batchBusy = false; it.err = e.message; }
